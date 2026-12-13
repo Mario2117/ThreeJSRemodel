@@ -1,0 +1,14 @@
+/room-studio-handoff/
+.DS_Store
+node_modules/
+dist/
+*.local
+*.tsbuildinfo
+playwright-report/
+test-results/
+
+# Exportaciones privadas y vista local sin dependencias
+/Planta-local.html
+/my-room-studio*.json
+/habitacion*.png
+/planta*.png
