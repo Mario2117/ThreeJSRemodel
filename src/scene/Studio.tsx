@@ -1,9 +1,12 @@
+import {temp} from './temperature'
+import FootballRack from './FootballRack'
+import {rackMetrics} from '../domain/rack'
 import {useEffect, useLayoutEffect, useMemo, useRef} from 'react'
 import {Canvas, useFrame, useThree} from '@react-three/fiber'
 import {Edges, Html, Line, OrbitControls} from '@react-three/drei'
 import * as T from 'three'
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import {arch,room,scale,width,transition} from '../domain/model'
+import {arch,room,scale,width,transition,depth,clearSpan,wardrobeFront} from '../domain/model'
 import type {Item,Layout,LightId} from '../domain/model'
 import {cm, distance, inRoom, rad} from '../domain/geometry'
 import type {Point} from '../domain/geometry'
@@ -43,7 +46,6 @@ function pattern(kind:string){
 const maps:Record<string,T.Texture>=Object.fromEntries(['Madera','Tela','Tapete','piso'].map(k=>[k,pattern(k)]))
 const shapes={box:new T.BoxGeometry(),round:new RoundedBoxGeometry(1,1,1,2,.088),ball:new T.SphereGeometry(.5,18,14),tube:new T.CylinderGeometry(.5,.5,1,24)}
 const floor=new T.Shape(room.polygonXZ.map(([x,z])=>new T.Vector2(x,-z)))
-const temp=(k:number)=>new T.Color('#ff923c').lerp(new T.Color('#ffedce'),Math.min(1,(k-2000)/2200)).lerp(new T.Color('#e3f2ff'),Math.max(0,(k-4200)/2300))
 function Parts({parts,l}:{parts:Part[],l:Layout}){
   return <>{parts.map(({shape,at,size,rotation,color,material,light},n)=>{
     const glass=material==='Vidrio', bulb=light&&l.lighting[light]
@@ -68,6 +70,7 @@ function Model({i,v}:{i:Item,v:ViewProps}){
     const dir=camera.getWorldDirection(new T.Vector3()),[nx,nz]=normal[wall]
     return nx*dir.x+nz*dir.z>=-.005
   }
+  const m=i.rack&&rackMetrics(i)
   const selectedHere=selected?.id===i.id
   const bad=conflicts.includes(i.id)
   const project=(x:number,y:number):Point=>{
@@ -89,16 +92,16 @@ function Model({i,v}:{i:Item,v:ViewProps}){
       e.stopPropagation()
       v.start(i,project(e.clientX,e.clientY),project)
     }}>
-    <Parts parts={parts} l={l}/>
-    {(selectedHere||bad)&&<mesh position={[0,i.h/2,0]}>
-      <boxGeometry args={[i.w+2,i.h+2,i.d+2]}/>
+    {i.rack?<FootballRack i={i} led={l.lighting.rackLED}/>:<Parts parts={parts} l={l}/>}
+    {(selectedHere||bad)&&<mesh position={[m?.dx??0,(m?.top??i.h)/2,m?.dz??0]}>
+      <boxGeometry args={[(m?.width??i.w)+2,(m?.top??i.h)+2,(m?.depth??i.d)+2]}/>
       <meshBasicMaterial transparent opacity={.055} color={bad?'#de4832':'#537149'} depthWrite={false}/>
       <Edges color={bad?'#e24428':'#557544'} lineWidth={1.6}/>
     </mesh>}
     {i.kind==='floorLamp'&&<Lamp l={l} at={[0,i.h-35,0]} id="floorLamp" factor={.92}/>}
     {i.kind==='amberLamp'&&<Lamp l={l} at={[0,20,14]} id="amberLamp" factor={.38}/>}
     {i.kind==='wardrobe'&&<Lamp l={l} at={[0,l.settings.cubbies-13,17]} id="nicheLED" factor={.8}/>}
-    {i.kind==='footballRack'&&<Lamp l={l} at={[0,i.h-15,22]} id="rackLED" factor={.22}/>}
+
     {i.kind==='desk'&&<Lamp l={l} at={[0,i.h+36,-24]} id="deskBias" factor={.24}/>}
   </group>
 }
@@ -127,16 +130,16 @@ function Wall({id,v}:{id:string,v:ViewProps}){
         <boxGeometry args={[nx?8:data.modelLength,6,nz?8:data.modelLength]}/><meshStandardMaterial color="#e9e4dc"/>
       </mesh>
     </group>
-    {v.dimensions&&<Html center position={[(a[0]+b[0])/2+nx*33,5,(a[1]+b[1])/2+nz*33]} style={{pointerEvents:'none'}} zIndexRange={[4,0]}><span className="dimension">{id} · {data.modelLength} cm</span></Html>}
+    {v.dimensions&&<Html center position={[(a[0]+b[0])/2+nx*33,5,(a[1]+b[1])/2+nz*33]} style={{pointerEvents:'none'}} zIndexRange={[4,0]}><span className="dimension">{id} · {data.modelLength} cm{(id==='F'||id==='B')&&<><br/>{clearSpan} cm libres desde el clóset</>}</span></Html>}
   </>
 }
-const target:XYZ=[1.82,1.07,3.03]
+const target:XYZ=[1.82,1.07,depth*scale/2]
 function Camera({v}:{v:ViewProps}){
   const {camera,gl,size}=useThree()
   const walk=v.mode==='walk'
   useLayoutEffect(()=>{
     if(walk){
-      camera.position.set(2.12,1.59,3.05)
+      camera.position.set(2.12,1.59,(transition-25)*scale)
       camera.rotation.order='YXZ'
       camera.rotation.set(-.15,Math.PI,0)
     }else{
@@ -146,7 +149,7 @@ function Camera({v}:{v:ViewProps}){
     camera.updateProjectionMatrix()
   },[camera,walk,v.reset])
   useLayoutEffect(()=>{
-    camera.zoom=walk?v.zoom:Math.max(1,Math.min((size.width-38)/7.9,(size.height-108)/7.95))*v.zoom
+    camera.zoom=walk?v.zoom:Math.max(1,Math.min((size.width-38)/8.55,(size.height-108)/8.6))*v.zoom
     camera.updateProjectionMatrix()
   },[camera,v.zoom,size,walk,v.reset])
   const keys=useRef(new Set<string>())
@@ -200,6 +203,7 @@ function World({v}:{v:ViewProps}){
       {a&&!b&&<mesh position={[a[0],3,a[1]]} renderOrder={5}>
         <sphereGeometry args={[3,12,8]}/><meshBasicMaterial color="#dc7138" depthTest={false}/>
       </mesh>}
+      {v.dimensions&&v.mode==='iso'&&[-12,width+12].map(x=><Line key={x} color="#386e59" lineWidth={2} points={[[x-5,6,wardrobeFront],[x+5,6,wardrobeFront],[x,6,wardrobeFront],[x,6,transition],[x-5,6,transition],[x+5,6,transition]]}/>)}
       {arch.ceilingLights.map(f=><Lamp key={f.id} id={f.id as LightId} l={l} at={[f.x,f.heightY-32,f.z]} factor={3.4}/>)}
       <mesh rotation={[-Math.PI/2,0,0]} position={[0,-10,0]} receiveShadow onClick={e=>{
         if(e.delta>5)return

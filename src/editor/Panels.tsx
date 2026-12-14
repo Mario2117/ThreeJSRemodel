@@ -1,8 +1,11 @@
 import {useState} from 'react'
 import {Armchair,BedDouble,BookOpen,Box,Boxes,Check,ChevronDown,Copy,DoorOpen,Eye,EyeOff,Frame,Image as Picture,LampFloor,LampDesk,LockKeyhole,Monitor,PanelTop,Plus,RectangleVertical,Shirt,Sofa,Sprout,Trash2,TriangleAlert,Unlock,Wallpaper} from 'lucide-react'
-import {arch,budget,catalog,defaults,finishes,fixed,lights,mounted,P,range,room,solid,states,validSettings,validUrl,wallE} from '../domain/model'
+import {arch,clearSpan,wardrobeFront,previousDepth,depth,transition,budget,catalog,defaults,finishes,fixed,lights,mounted,P,range,room,solid,states,validSettings,validUrl} from '../domain/model'
 import type {Item,Kind,LightId,Settings} from '../domain/model'
-import {cm,freeFront,gap} from '../domain/geometry'
+import {Num} from './Num'
+import {RackPanel} from './RackPanel'
+import type {Isolate} from './RackPanel'
+import {freeFront,gap} from '../domain/geometry'
 import type {Issue} from '../domain/geometry'
 import type {Store} from './useProject'
 
@@ -44,12 +47,7 @@ export function Objects({store,selected,select,add}:{store:Store,selected?:Item,
     <div className="add">{tab?<div>Costos ingresados <b>{money(total)} MXN</b></div>:<button className="primary" onClick={()=>{set(true);filter('')}}><Plus/>Agregar mueble</button>}</div>
   </aside>
 }
-function Num({label,n,min=1,max=800,save}:{label:string,n:number,min?:number,max?:number,save:(n:number)=>void}){
-  return <label className="num">{label}<input key={n} aria-label={label} defaultValue={cm(n)} type="number" step="any" min={min} max={max}
-    onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();if(e.key==='Escape'){e.currentTarget.value=String(n);e.currentTarget.blur()}}}
-    onBlur={e=>{const a=e.target.valueAsNumber;e.target.value=String(cm(n));if(Number.isFinite(a)&&a>=min&&a<=max&&a!==n)save(a)}}/></label>
-}
-export function Inspector({store,i,unlocked,unlock,add,remove,issues}:{store:Store,i:Item,unlocked:boolean,unlock:()=>void,add:(i:Item)=>void,remove:()=>void,issues:Issue[]}){
+export function Inspector({store,i,unlocked,unlock,add,remove,issues,isolate,isolated}:{isolate:Isolate,isolated:boolean,store:Store,i:Item,unlocked:boolean,unlock:()=>void,add:(i:Item)=>void,remove:()=>void,issues:Issue[]}){
   const {layout,change}=store
   const patch=(p:Partial<Item>)=>change(i,p)
   const lock=fixed(i)&&!unlocked
@@ -57,7 +55,7 @@ export function Inspector({store,i,unlocked,unlock,add,remove,issues}:{store:Sto
   const nearest=others.map(j=>({j,g:gap(i,j)})).sort((a,b)=>a.g-b.g)[0]
   const warning=issues.filter(a=>a.ids.includes(i.id))
   return <>
-    <p className="small">{i.source}. Datos de partida en cm.</p>
+    {i.rack?<RackPanel i={i} store={store} isolated={isolated} isolate={isolate} warnings={warning}/>:<p className="small">{i.source}. Datos de partida en cm.</p>}
     {fixed(i)&&<button className="outline" onClick={unlock}>{lock?<LockKeyhole/>:<Unlock/>}{lock?'Ajustar medidas fijas':'Volver a bloquear'}</button>}
     {!lock&&!mounted(i)&&<>
       <h4>Dimensiones · cm</h4>
@@ -68,12 +66,12 @@ export function Inspector({store,i,unlocked,unlock,add,remove,issues}:{store:Sto
     </>}
     {lock&&<p>{i.w} × {i.d} × {i.h} cm</p>}
     {mounted(i)&&<><h4>Elemento montado</h4><div className="fields"><Num label="Ancho" n={i.w} save={w=>patch({w})}/><Num label="Alto" n={i.h} save={h=>patch({h})}/>{['galleryRail','shelves'].includes(i.kind)&&<Num label="Z" n={i.z} save={z=>patch({z})}/>}</div></>}
-    {solid(i)&&nearest&&<p className="small">Más próximo · {nearest.j.name} a {nearest.g} cm<br/>Frente libre · {freeFront(i,others)} cm</p>}
-    {warning.map(a=><p key={a.text} className="warn">{a.text}</p>)}
-    <h4>Acabado</h4>
+    {!i.rack&&solid(i)&&nearest&&<p className="small">Más próximo · {nearest.j.name} a {nearest.g} cm<br/>Frente libre · {freeFront(i,others)} cm</p>}
+    {!i.rack&&warning.map(a=><p key={a.text} className="warn">{a.text}</p>)}
+    <h4>{i.rack?'Color de madera':'Acabado'}</h4>
     <div className="swatches">{Object.values(P).map(color=><button title={color} className={i.color===color?'selected':''} key={color} style={{background:color}} onClick={()=>patch({color})}/>)}
       <input type="color" title="Color personalizado" value={i.color} onChange={e=>patch({color:e.target.value})}/></div>
-    <select aria-label="Material" value={i.finish} onChange={e=>patch({finish:e.target.value as Item['finish']})}>{finishes.map(f=><option key={f}>{f}</option>)}</select>
+    {!i.rack&&<select aria-label="Material" value={i.finish} onChange={e=>patch({finish:e.target.value as Item['finish']})}>{finishes.map(f=><option key={f}>{f}</option>)}</select>}
     <h4>Inventario</h4>
     <div className="fields"><select aria-label="Estado" value={i.state} onChange={e=>patch({state:e.target.value as Item['state']})}>{states.map(f=><option key={f}>{f}</option>)}</select>
       <Num label="Costo MXN" min={0} max={1e8} n={i.cost} save={cost=>patch({cost})}/></div>
@@ -106,7 +104,7 @@ export function Measurements({store,issues,select}:{store:Store,issues:Issue[],s
   const {layout:{settings:s},edit}=store
   const patch=(p:Partial<Settings>)=>{const settings={...s,...p};if(validSettings(settings))edit({settings});else alert('Valor fuera de la pared o incompatible con las alturas del nicho.')}
   return <>
-    <p className="warn"><TriangleAlert/> Pared E · {wallE.reportedLength} cm reportados y {wallE.modelLength} cm modelados. Faltan {room.closure.deltaCm} cm por verificar.</p>
+    <p className="warn"><TriangleAlert/> F y B tienen {clearSpan} cm libres desde el frente del clóset. F suma {transition} cm con el clóset de {wardrobeFront} cm. B suma {depth} cm por cálculo, frente a los {previousDepth} cm anteriores. Verificar el total y los {room.closure.dx} cm pendientes entre D y E.</p>
     <h4>Colisiones y paso</h4>
     {issues.map(a=><button className={'issue '+(a.hard?'danger':'')} key={a.text} onClick={()=>select(a.ids[0])}><TriangleAlert/>{a.text}</button>)}
     {!issues.length&&<p><Check/> Sin conflictos detectados</p>}
@@ -118,7 +116,7 @@ export function Measurements({store,issues,select}:{store:Store,issues:Issue[],s
     <details><summary><ChevronDown/>Ajustar estimaciones</summary>
       <p className="small">Posición de los huecos y alturas interiores del ropero. No cambia el perímetro.</p>
       {([['doorZ','Puerta · inicio Z'],['blocksZ','Bloques · inicio Z'],['beamZ','Trabe · centro Z'],['shelf','Apoyo del nicho'],['cubbies','Cubículos'],['cabinet','Gabinete superior']] as const).map(([k,title])=><Num key={k} label={title} n={s[k]} min={0} save={v=>patch({[k]:v})}/>)}
-      <button className="outline" onClick={()=>patch(defaults)}>Restaurar medidas V4</button>
+      <button className="outline" onClick={()=>patch(defaults)}>Restaurar estimaciones</button>
     </details>
   </>
 }

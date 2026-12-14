@@ -9,6 +9,7 @@ test-results/
 
 # Exportaciones privadas y vista local sin dependencias
 /Planta-local.html
+/Stand-local.html
 /my-room-studio*.json
 /habitacion*.png
 /planta*.png

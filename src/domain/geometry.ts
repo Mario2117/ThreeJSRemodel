@@ -1,4 +1,5 @@
-import {arch, beam, depth, door, elbow, glassBlocks, mounted, opening, room, solid, transition, width} from './model.ts'
+import {precise,rackMetrics,spanB} from './rack.ts'
+import {arch, deskCenter, beam, depth, door, elbow, glassBlocks, mounted, opening, room, solid, transition, width} from './model.ts'
 import type {Item, Layout, Settings} from './model.ts'
 
 export type Point=[number,number]
@@ -9,7 +10,13 @@ export function local(i:Box,u:number,v:number):Point{
   const c=Math.cos(rad(i.angle)),s=Math.sin(rad(i.angle))
   return [i.x+u*c+v*s,i.z-u*s+v*c]
 }
-export function corners(i:Box):Point[]{
+export function occupied(i:Box){
+  if(!('rack' in i)||!i.rack)return i
+  const m=rackMetrics(i as Item),[x,z]=local(i,m.dx,m.dz)
+  return {x,z,w:m.width,d:m.depth,angle:i.angle}
+}
+export function corners(box:Box):Point[]{
+  const i=occupied(box)
   const {w,d}=i
   return [local(i,-w/2,-d/2),local(i,w/2,-d/2),local(i,w/2,d/2),local(i,-w/2,d/2)]
 }
@@ -37,24 +44,47 @@ export function gap(i:Box,j:Box){
   const a=corners(i),b=corners(j)
   if(overlap(a,b))return 0
   const min=(p:Point[],q:Point[])=>Math.min(...p.flatMap(v=>edges(q).map(e=>pointEdge(v,e))))
-  return cm(Math.min(min(a,b),min(b,a)))
+  const round='rack' in i||'rack' in j?precise:cm
+  return round(Math.min(min(a,b),min(b,a)))
 }
 export function swing(s:Settings):Point[]{
   const z=s.doorZ+(s.reverse?0:door.width)
   return [[0,z],...Array.from({length:46},(_,i):Point=>[door.width*Math.sin(rad(i*2)),z+(s.reverse?1:-1)*door.width*Math.cos(rad(i*2))])]
 }
-export function freeFront(i:Box,others:Item[]){
+export function freeFront(original:Box,others:Item[]){
+  const i=occupied(original)
+  const obstacles=others.filter(j=>j!==original&&solid(j)).map(corners)
   let lo=0,hi=depth+width
-  for(let k=0;k<17;k++){
+  for(let k=0;k<24;k++){
     const d=(lo+hi)/2,[x,z]=local(i,0,(i.d+d)/2)
     const zone={...i,x,z,d}
-    if(!inside(zone)||others.some(j=>j!==i&&solid(j)&&overlap(corners(zone),corners(j))))hi=d
+    const shape=corners(zone)
+    if(!inside(zone)||obstacles.some(other=>overlap(shape,other)))hi=d
     else lo=d
   }
-  return cm(lo)
+  return precise(lo)
+}
+export function rackCheck(i:Item,l:Layout){
+  const m=rackMetrics(i),shape=corners(i)
+  const others=l.items.filter(j=>j.id!==i.id&&solid(j))
+  const nearest=(kind:string)=>others.filter(j=>j.kind===kind).sort((a,b)=>gap(i,a)-gap(i,b))[0]
+  const desk=nearest('desk'),bed=nearest('bed')
+  const minZ=Math.min(...shape.map(p=>p[1])),maxZ=Math.max(...shape.map(p=>p[1]))
+  const end=desk&&Math.min(...corners(desk).map(p=>p[1]))
+  const bedEnd=bed&&Math.max(...corners(bed).map(p=>p[1]))
+  const outlets=arch.outlets.filter(o=>o.heightY-6<m.top&&overlap(shape,rect(o.wall==='B'?width-10:elbow,o.z-4,10,8)))
+  const margins=end===undefined?undefined:[precise(minZ-(end-spanB)),precise(end-maxZ)]
+  const free=freeFront(i,others)
+  const warnings=[...m.warnings]
+  if(margins&&Math.min(...margins)<0)warnings.push('Fuera del tramo B estimado desde el escritorio.')
+  if(outlets.length)warnings.push('Revisar acceso a '+outlets.map(o=>o.id+' (Z '+o.z+', altura '+o.heightY+' cm)').join(', ')+'.')
+  if(free<l.settings.minGap)warnings.push('Paso frontal de '+free+' cm · mínimo configurado '+l.settings.minGap+' cm.')
+  return {m,margins,free,warnings,desk:desk&&gap(i,desk),bed:bed&&gap(i,bed),
+    projected:end!==undefined&&bedEnd!==undefined?precise(end-bedEnd):undefined}
 }
 export type Issue={ids:string[],hard:boolean,text:string}
-export function inspect({items,settings:s}:Layout){
+export function inspect(layout:Layout){
+  const {items,settings:s}=layout
   const issues:Issue[]=[]
   const add=(i:Item,text:string,hard=false,j?:Item)=>issues.push({ids:j?[i.id,j.id]:[i.id],hard,text:i.name+' · '+text})
   const all=items.filter(solid)
@@ -71,10 +101,21 @@ export function inspect({items,settings:s}:Layout){
     }
     if(!inside(i))add(i,'fuera del contorno',true)
     if(!solid(i))continue
-    if(i.h>room.ceilingHeight||i.h>beam.bottomY&&overlap(shape,rect(beam.xStart,s.beamZ-beam.widthZ/2,beam.xEnd-beam.xStart,beam.widthZ)))add(i,'interfiere con techo o trabe',true)
+    const check=i.rack?rackCheck(i,layout):undefined
+    check?.warnings.forEach(w=>add(i,w))
+    // High obstructions only collide with the portion of the display that reaches them.
+    const reaches=(y:number,zone:Point[])=>i.h>y&&overlap(shape,zone)||check?.m.pieces.some(p=>{
+      const [x,z]=local(i,p.x,(p.back+p.front)/2)
+      return p.visible&&i.h+p.height>y&&overlap(corners({x,z,w:p.right-p.left,d:p.front-p.back,angle:i.angle}),zone)
+    })
+    if((check?.m.top??i.h)>room.ceilingHeight||reaches(beam.bottomY,rect(beam.xStart,s.beamZ-beam.widthZ/2,beam.xEnd-beam.xStart,beam.widthZ)))add(i,'interfiere con techo o trabe',true)
     if(overlap(shape,sector))add(i,'invade el giro de la puerta F')
     if(i.h>opening.bottomY&&overlap(shape,rect(opening.xStart,depth-5,opening.width,5)))add(i,'tapa la ventana C')
-    if(i.h>glassBlocks.bottomY&&overlap(shape,rect(width-4,s.blocksZ,4,glassBlocks.width)))add(i,'tapa bloques de vidrio B')
+    const blockZone=check?Math.max(60,check.m.depth+3):4
+    if(reaches(glassBlocks.bottomY,rect(width-blockZone,s.blocksZ,blockZone,glassBlocks.width)))add(i,'tapa bloques de vidrio B')
+    if(check)for(const j of items.filter(j=>j.kind==='shelves'&&!j.hidden)){
+      if(reaches(140,corners(j)))add(i,'cruce con arte y repisas B (montaje estimado)',false,j)
+    }
     for(const j of all.slice(all.indexOf(i)+1))if(overlap(shape,corners(j)))add(i,'choque con '+j.name,true,j)
     if(['desk','bookcase','shoeCabinet','credenza','displayCabinet'].includes(i.kind)){
       const free=freeFront(i,all.filter(j=>i.kind!=='desk'||j.kind!=='chair'))
@@ -92,7 +133,7 @@ export function inspect({items,settings:s}:Layout){
       const free=freeFront(i,all)
       if(free<s.minGap)add(i,free+' cm al pie')
     }
-    if(i.kind==='desk'&&items.some(j=>j.kind==='shelves'&&!j.hidden)&&(i.angle!==-90||Math.abs(i.z-445)>15||Math.abs(i.x+i.d/2-width)>5))add(i,'revisar alineación con repisas B')
+    if(i.kind==='desk'&&items.some(j=>j.kind==='shelves'&&!j.hidden)&&(i.angle!==-90||Math.abs(i.z-deskCenter)>15||Math.abs(i.x+i.d/2-width)>5))add(i,'revisar alineación con repisas B')
   }
   return issues.sort((a,b)=>Number(b.hard)-Number(a.hard))
 }

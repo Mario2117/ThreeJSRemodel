@@ -1,10 +1,10 @@
-import {arch, beam, depth, door, glassBlocks, opening, P, railY, room, wardrobe, width, elbow, transition} from '../domain/model.ts'
+import {arch, beam, depth, door, glassBlocks, opening, P, railY, room, wardrobe, width, elbow, transition, wallE} from '../domain/model.ts'
 import type {Item,Layout,LightId} from '../domain/model.ts'
 import {rad} from '../domain/geometry.ts'
 
 export type XYZ=[number,number,number]
 export type Part={at:XYZ,size:XYZ,color:string,material:string,rotation:XYZ,shape:'box'|'round'|'ball'|'tube',light?:LightId}
-const {warmWhite:white,black,cream,olive,walnut,accentRed:red}=P
+const {warmWhite:white,black,cream,olive,walnut}=P
 const art=[olive,'#cf773e','#334640','#e0b569','#8d4330','#92a4a2']
 const repeat=(count:number,fn:(n:number)=>void)=>{for(let i=0;i<count;i++)fn(i)}
 function kit(){
@@ -130,22 +130,7 @@ export function furniture(i:Item,l:Layout,current:boolean){
       box(0,h*.93,-d*.42,w*.52,h*.14,10,c,m,'round')
       side.forEach(a=>{tube(a*w*.45,h*.48,0,3,23,black);box(a*w*.45,h*.58,0,7,4,31,c,m,'round')})
       break
-    case 'footballRack':
-      side.forEach(a=>side.forEach(b=>box(a*(w/2-2),h/2,b*(d/2-2),3,h,3,black,'Metal')))
-      for(const y of [9,h-2])box(0,y,0,w,4,d,c,m)
-      box(0,h-12,0,w,3,3,black,'Metal')
-      repeat(6,n=>{
-        const x=(n-2.5)*w/7,col=[red,cream,'#315348',red,black,red][n]
-        box(x,h-22,0,1,20,1,black)
-        box(x,h*.5,0,7,h*.53,d*.72,col,'Tela','round',[0,.14,0])
-        box(x,h*.7,0,9,17,d*.96,col,'Tela','round',[0,.14,0])
-      })
-      frame(0,h+39,-d*.4,55,75,4)
-      box(0,h+39,-d*.4+3,24,35,1,red)
-      box(0,h+51,-d*.4+3,40,12,1,red)
-      for(const a of side)frame(a*22,h+8,d*.3,10,15,1)
-      box(0,h-5,10,w-5,1,2,cream,'Mate','box',[0,0,0],'rackLED')
-      break
+    case 'footballRack': break // Dedicated parametric mesh in FootballRack.tsx
     case 'galleryRail':
       box(0,h-1,0,w,2,3,c,'Metal')
       repeat(4,n=>{
@@ -242,7 +227,7 @@ export function shell(l:Layout,wall:string){
   }
   if(wall==='A')box(width/2,H/2,-T/2,width+T*2,H,T,blue)
   if(wall==='D')box(elbow-T/2,H/2,(depth+transition)/2,T,H,depth-transition,paint)
-  if(wall==='E')box(elbow/2,H/2,transition+T/2,elbow,H,T,blue)
+  if(wall==='E')box(wallE.modelLength/2,H/2,transition+T/2,wallE.modelLength,H,T,blue)
   if(wall==='B'){
     const {width:w,height:h,bottomY:y}=glassBlocks
     gapWall(s.blocksZ,w,y,h,depth)

@@ -10,12 +10,16 @@ import Plan from './editor/Plan'
 import {Inspector,Lighting,Measurements,Objects} from './editor/Panels'
 import {useProject} from './editor/useProject'
 import type {Mode,Tool,ViewProps} from './editor/view'
+import {views} from './domain/rack'
+import type {RackView} from './domain/rack'
+import {RackSheet,rackPng,metricsList} from './editor/RackSheet'
 import './style.css'
+const RackStudio=lazy(()=>import('./scene/RackStudio'))
 const Studio=lazy(()=>import('./scene/Studio'))
-class Fallback extends Component<{children:ReactNode,plan:()=>void},{failed:boolean}>{
+class Fallback extends Component<{children:ReactNode,plan:()=>void,label?:string},{failed:boolean}>{
   state={failed:false}
   static getDerivedStateFromError(){return {failed:true}}
-  render(){return this.state.failed?<button className="primary fallback" onClick={this.props.plan}>3D no disponible · Abrir planta</button>:this.props.children}
+  render(){return this.state.failed?<button className="primary fallback" onClick={this.props.plan}>{this.props.label??'3D no disponible · Abrir planta'}</button>:this.props.children}
 }
 function save(url:string,name:string){
   const a=document.createElement('a');a.href=url;a.download=name;a.click()
@@ -27,22 +31,34 @@ const panels={visibility:'Visibilidad',lighting:'Iluminación',measurements:'Med
 type Panel=keyof typeof panels
 function App(){
   const store=useProject(),{project,active,layout,history,edit,undo,change}=store
-  const [id,setId]=useState<string>(),[panel,open]=useState<Panel>(),[mobile,show]=useState(false)
-  const [unlocked,unlock]=useState(false),[snap,setSnap]=useState(true),[dimensions,dims]=useState(false)
+  const entry=(location.hash==='#stand'||document.documentElement.hasAttribute('data-stand'))?layout.items.find(j=>j.rack&&!j.hidden):undefined
+  const [id,setId]=useState<string|undefined>(entry?.id),[panel,open]=useState<Panel|undefined>(entry?'item':undefined),[mobile,show]=useState(false)
+  const planEntry=location.hash==='#planta'||document.documentElement.hasAttribute('data-plan')
+  const [unlocked,unlock]=useState(false),[snap,setSnap]=useState(true),[dimensions,dims]=useState(planEntry)
   const [hidden,hide]=useState(['ceiling']),[cut,auto]=useState(true)
-  const [mode,setMode]=useState<Mode>(location.hash==='#planta'?'plan':'iso'),[tool,setTool]=useState<Tool>('select')
+  const [mode,setMode]=useState<Mode>(planEntry?'plan':'iso'),[tool,setTool]=useState<Tool>('select')
   const [zoom,setZoom]=useState(1),[reset,restart]=useState(0)
   const [points,setPoints]=useState<Point[]>([]),[draft,preview]=useState<Item>()
+  const [rackView,setRackView]=useState<RackView|undefined>(entry?'iso':undefined),[rackDims,setRackDims]=useState(false)
   const [notice,tell]=useState('')
   const held=useRef(new Set<string>())
   const file=useRef<HTMLInputElement>(null)
   const live=draft?{...layout,items:layout.items.map(i=>i.id===draft.id?draft:i)}:layout
   const selected=live.items.find(i=>i.id===id),issues=inspect(live)
+  const isolated=selected?.rack?rackView:undefined
+  const sheet=isolated&&rackDims&&!selected?.rack?.collection&&['front','top','side'].includes(isolated)
+  function isolate(next?:RackView,cotas=false){
+    setRackView(next)
+    setRackDims(cotas)
+    setTool('select')
+    setPoints([])
+    open('item')
+  }
   const s=layout.settings
   const conflicts=issues.filter(q=>q.hard).flatMap(q=>q.ids)
   useEffect(()=>{if(notice){const t=setTimeout(()=>tell(''),4000);return()=>clearTimeout(t)}},[notice])
   function select(next?:string){
-    if(next!==id)unlock(false)
+    if(next!==id){unlock(false);setRackView(undefined)}
     setId(next);open(next?'item':undefined);show(false)
   }
   function toggle(p:Panel){open(panel===p?undefined:p);show(false)}
@@ -53,7 +69,7 @@ function App(){
   }
   function focus(){setZoom(1);restart(r=>r+1)}
   function view(next:Mode){
-    held.current.clear();focus();setMode(next);setTool('select');setPoints([]);open(undefined);show(false)
+    setRackView(undefined);held.current.clear();focus();setMode(next);setTool('select');setPoints([]);open(undefined);show(false)
     if(next==='walk')hide(h=>h.filter(a=>a!=='ceiling'))
     else if(mode==='walk')hide(h=>[...h.filter(a=>a!=='ceiling'),'ceiling'])
   }
@@ -63,7 +79,7 @@ function App(){
   useEffect(()=>{
     function keyboard(e:KeyboardEvent){
       if((e.target as Element)?.matches('input,textarea,select'))return
-      if(e.key==='Escape'){select();action('select')}
+      if(e.key==='Escape'){if(isolated)isolate();else{select();action('select')}}
       if(e.key.toLowerCase()==='z'&&(e.ctrlKey||e.metaKey)){e.preventDefault();undo(e.shiftKey)}
     }
     window.addEventListener('keydown',keyboard)
@@ -99,6 +115,7 @@ function App(){
     }catch(e){tell((e as Error).message)}
   }
   async function capture(){
+    if(isolated&&selected)return save(await rackPng(selected,isolated,rackDims),'stand-'+isolated+'.png')
     const canvas=document.querySelector('canvas')
     if(canvas)return save(canvas.toDataURL(),'habitacion.png')
     const svg=document.querySelector('svg.plan')
@@ -130,8 +147,31 @@ function App(){
       </div>
     </header>
     <div className="body">
-      <Objects store={store} selected={selected} select={select} add={add}/>
-      <main className={tool}>
+      {!isolated&&<Objects store={store} selected={selected} select={select} add={add}/>}
+      <main className={isolated?'rack-view':tool}>
+        {isolated&&selected?.rack?<>
+          <div className="float rack-nav">
+            <button onClick={()=>isolate()}>← Cuarto</button>
+            <select aria-label="Vista del stand" value={isolated} onChange={e=>setRackView(e.target.value as RackView)}>
+              {Object.entries(views).map(([k,label])=><option key={k} value={k}>{label}</option>)}
+            </select>
+            <button className={rackDims?'active':''} onClick={()=>setRackDims(!rackDims)}>Cotas</button>
+            <button className={selected.rack.collection?'active':''} onClick={()=>change(selected,{rack:{...selected.rack!,collection:!selected.rack!.collection}})}>Colección</button>
+            <button onClick={()=>capture().catch(()=>tell('No se pudo generar el PNG'))}><Camera/>PNG</button>
+            <button className={panel==='item'?'active':''} onClick={()=>toggle('item')}>Propiedades</button>
+          </div>
+          <div className="viewport rack-stage">
+            {sheet?<RackSheet view={isolated} i={selected}/>:<>
+              <div className="rack-canvas">
+                <Fallback label="3D no disponible · Volver al cuarto" plan={()=>isolate()}><Suspense fallback={<p>Preparando stand…</p>}>
+                  <RackStudio key={isolated} i={selected} l={layout} view={isolated}/>
+                </Suspense></Fallback>
+              </div>
+              {rackDims&&<div className="rack-cotas">{metricsList(selected).map(([label,n])=><span key={label}>{label} <b>{n} cm</b></span>)}</div>}
+            </>}
+          </div>
+        </>:<>
+
         <div className="viewport">
           {mode==='plan'?<Plan key={reset} {...v}/>:<Fallback plan={()=>view('plan')}><Suspense fallback={<p className="fallback">Preparando habitación…</p>}><Studio {...v}/></Suspense></Fallback>}
         </div>
@@ -160,10 +200,11 @@ function App(){
           {tools.map(([k,label,I])=><button key={k} className={tool===k?'active':''} title={label} onClick={()=>action(k)}><I/></button>)}
           <i/><button title="Ajustar a 5 cm o 5°" className={snap?'snap':''} onClick={()=>setSnap(!snap)}><Magnet/><span>{snap?(tool==='rotate'?'5°':'5 cm'):'Libre'}</span></button>
         </div>}
+        </>}
         {(notice||tool!=='select')&&<div className="notice">{notice||(tool==='measure'?(points.length===2?cm(distance(points[0],points[1]))+' cm':points.length?'Marca el segundo punto':'Marca el primer punto'):tool==='move'?'Arrastra un objeto para moverlo':'Arrastra alrededor del centro del objeto')}</div>}
         {panel&&(panel!=='item'||selected)&&<aside className="panel" key={panel+(id??'')}>
           <div className="panelTitle"><h3>{panel==='item'?selected?.name:panels[panel]}</h3><button title="Cerrar" onClick={()=>open(undefined)}><X/></button></div>
-          {panel==='item'&&selected&&<Inspector store={store} i={selected} issues={issues} unlocked={unlocked} unlock={()=>unlock(!unlocked)} add={add} remove={()=>{edit({items:layout.items.filter(i=>i!==selected)});select()}}/>}
+          {panel==='item'&&selected&&<Inspector isolate={isolate} isolated={!!isolated} store={store} i={selected} issues={issues} unlocked={unlocked} unlock={()=>unlock(!unlocked)} add={add} remove={()=>{edit({items:layout.items.filter(i=>i!==selected)});select()}}/>}
           {panel==='lighting'&&<Lighting store={store}/>}
           {panel==='measurements'&&<Measurements store={store} issues={issues} select={select}/>}
           {panel==='visibility'&&<>
@@ -185,8 +226,8 @@ function App(){
         <input hidden type="file" ref={file} accept=".json" onChange={e=>{const f=e.target.files?.[0];if(f)void load(f);e.target.value=''}}/>
       </main>
     </div>
-    <footer><span>{room.areaM2} m² <b>·</b> Techo {room.ceilingHeight} cm</span>
-      <button className="warning" onClick={()=>toggle('measurements')}><TriangleAlert/>Pared E · 127 / 148 cm <span>por verificar</span></button>
+    <footer><span>≈ {room.areaM2} m² <b>·</b> Techo {room.ceilingHeight} cm</span>
+      <button className="warning" onClick={()=>toggle('measurements')}><TriangleAlert/>Cierre D–E · {room.closure.dx} cm <span>por verificar</span></button>
       <button className={conflicts.length?'danger':''} onClick={()=>toggle('measurements')}>{issues.length} avisos <ChevronDown/></button>
     </footer>
   </div>
